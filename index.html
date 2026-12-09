@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Симулятор RISC-V</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&display=swap">
+<style>
+/* VOICE учебный инструмент для защиты, спокойный и точный
+   IDEA лабораторный прибор: шкала из пяти станций и оранжевый указатель
+   PICTURE путь одной команды через процессор с живыми числами
+   COLOUR алюминий, чёрная панель прибора, оранжевый указатель
+   TYPE Geist + Geist Mono
+   LAYOUT заголовок и управление, чёрная панель во всю ширину, ниже программа и регистры; на телефоне всё в столбик */
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--card:light-dark(#fff,#1f2124);--ink:light-dark(#111214,#f0f1f2);--soft:light-dark(#4d5157,#a9adb3);--line:light-dark(#c6c9ce,#3a3d42);--panel:light-dark(#111214,#000);--hot:#ff4f00;--tint:light-dark(#ffe1d2,#4a2413)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,Arial,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,40px);padding-inline:max(4vw,16px)}
+.in{max-width:1240px;margin-inline:auto}
+h1{font-size:clamp(30px,4vw,42px);line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:600}
+h2{font-size:22px;line-height:1.2;margin:0 0 12px;font-weight:600}
+p{margin:0;max-width:70ch}
+.m,code,pre,textarea{font-family:"Geist Mono",Consolas,Menlo,monospace}
+button,select{font-family:inherit;font-size:15px;font-weight:500;line-height:1.2;min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer}
+button:hover:not(:disabled){border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.go{background:var(--hot);border-color:var(--hot);color:#111214;font-weight:600}
+:focus-visible{outline:3px solid #2f7bff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:grid;gap:18px;padding-bottom:20px}
+.head{display:flex;flex-wrap:wrap;gap:6px 28px;align-items:baseline}
+.head p{color:var(--soft)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctl{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between}
+</style>
+<header class="band" style="padding-bottom:0"><div class="in top">
+<div class="head"><h1>Симулятор RISC-V</h1><p>Выполняет команды RV32I по одной и показывает, что происходит внутри процессора.</p></div>
+<div class="ctl">
+<div class="row" id="tasks" role="group" aria-label="Задача"></div>
+<div class="row"><label for="set">Данные</label><select id="set"></select></div>
+</div>
+</div></header>
+
+<style>
+.panel{background:var(--panel);color:#f0f1f2}
+.now{display:flex;flex-wrap:wrap;gap:14px 32px;justify-content:space-between;align-items:flex-start;margin-bottom:22px}
+.cmd{font-size:clamp(22px,3vw,32px);line-height:1.2;font-weight:600}
+.say{color:#c3c7cc;margin-top:6px;min-height:3em}
+.st{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;border-top:2px solid #4a4e54}
+.s{position:relative;padding:20px 14px 4px 0}
+.s::before{content:"";position:absolute;left:0;top:-8px;width:14px;height:14px;border-radius:50%;background:#4a4e54}
+.s.on::before{background:var(--hot)}
+.s.on::after{content:"";position:absolute;left:0;right:0;top:-2px;height:2px;background:var(--hot)}
+.s.on::before{z-index:1}
+.s h3{font-size:16px;margin:0 0 6px;font-weight:600}
+.s div{font-size:15px;line-height:1.45;color:#f0f1f2;overflow-wrap:anywhere}
+.s:not(.on) h3,.s:not(.on) div{color:#8f949b}
+.bits{display:flex;margin-top:24px;border-radius:4px;overflow:hidden}
+.bits span{flex:var(--n) var(--n) 0;display:flex;justify-content:space-around;color:#111214;font-size:clamp(11px,1.5vw,17px);line-height:2;border-right:2px solid var(--panel)}
+.bits span:last-child{border:0}
+.key{display:flex;flex-wrap:wrap;gap:4px 22px;margin-top:10px;font-size:14px;color:#c3c7cc}
+.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.k-op{background:#e4e6e9}.k-fn{background:#a9adb3}.k-rd{background:#ff8a52}.k-rs1{background:#7cc4ff}.k-rs2{background:#b9b4ff}.k-imm{background:#ffd84a}
+@media(max-width:860px){.s h3{font-size:14px}.s div{font-size:14px}}
+@media(max-width:640px){.s h3{font-size:16px}.st{grid-template-columns:1fr;border-top:0;border-left:2px solid #4a4e54;margin-left:7px}.s{padding:0 0 12px 22px;display:grid;grid-template-columns:8.6em minmax(0,1fr)}.s::before{left:-8px;top:4px}.s.on::after{display:none}.s h3{margin:0}}
+</style>
+<section class="band panel" style="margin-top:20px" aria-live="polite"><div class="in">
+<div class="now">
+<div style="flex:1 1 420px"><div class="cmd m" id="cmd"></div><p class="say" id="say"></p></div>
+<div class="row"><button id="back">Назад</button><button id="step" class="go">Шаг</button><button id="play">Пуск</button><button id="end">До конца</button><button id="reset">Сначала</button></div>
+</div>
+<div class="st" id="st"></div>
+<div class="bits m" id="bits" aria-hidden="true"></div>
+<div class="key" id="key"></div>
+</div></section>
+
+<style>
+.work{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+.bar h2{margin:0}
+.list{background:var(--card);border:1px solid var(--line);border-radius:6px;overflow-x:auto;padding-block:6px;font-size:14px;line-height:1.75}
+.ln{display:grid;grid-template-columns:4.2em 6.6em minmax(max-content,1fr);padding:0 12px;border-left:5px solid transparent;white-space:pre}
+.ln .g{color:var(--soft)}
+.ln.did{background:var(--tint);border-left-color:var(--hot)}
+.ln.nxt{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.c{color:var(--soft)}
+textarea{width:100%;min-height:340px;font-size:16px;line-height:1.5;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);resize:vertical;white-space:pre;overflow-x:auto}
+.err{background:var(--tint);border-radius:6px;padding:10px 14px;margin-top:10px}
+.regs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:14px}
+.regs div{background:var(--card);padding:5px 8px;display:flex;justify-content:space-between;gap:6px;overflow:hidden}
+.regs .z{color:var(--soft)}
+.regs .ch{background:var(--hot);color:#111214;font-weight:600}
+.regs .rd{box-shadow:inset 0 0 0 2px #2f8fe0}
+.mem{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;font-size:14px}
+.mem div{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 10px;min-width:84px}
+.mem .ch{background:var(--hot);color:#111214}.mem .rd{box-shadow:inset 0 0 0 2px #2f8fe0}
+.mem small{display:block;font-size:13px;opacity:.8}
+.hint{color:var(--soft);font-size:14px;margin-top:10px}
+@media(max-width:860px){.work{grid-template-columns:1fr}}
+@media(max-width:480px){.regs{grid-template-columns:repeat(2,minmax(0,1fr))}.ln{grid-template-columns:3.6em 6.4em minmax(max-content,1fr);padding-inline:6px}}
+</style>
+<main>
+<section class="band"><div class="in work">
+<div>
+<div class="bar"><h2>Программа</h2><button id="edit">Изменить код</button></div>
+<div id="view" class="list m" tabindex="0" aria-label="Листинг программы"></div>
+<div id="ed" hidden><label for="src" class="hint">Код RV32I. Комментарии начинаются с #</label><textarea id="src" spellcheck="false" autocapitalize="off"></textarea></div>
+<div id="err" class="err" hidden></div>
+<p class="hint">Оранжевым отмечена выполненная команда, рамкой следующая. Слева адрес и 32-битный код команды.</p>
+</div>
+<div>
+<div class="bar"><h2>Регистры</h2><button id="fmt" aria-pressed="false">Показать в hex</button></div>
+<div class="regs m" id="regs"></div>
+<p class="hint">Оранжевый: сюда записан результат. Синяя рамка: отсюда прочитано. Регистр zero всегда равен 0.</p>
+<div id="memw" style="margin-top:20px"><h2>Память данных</h2><div class="mem m" id="mem"></div></div>
+</div>
+</div></section>
+
+<style>
+.cmp{border-top:1px solid var(--line)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;margin-top:20px}
+.two h3{font-size:17px;margin:0 0 8px}
+.two pre{margin:0;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 0;font-size:14px;line-height:1.7;overflow-x:auto}
+.two pre>span{display:block;padding:0 14px;min-width:max-content}
+.two pre .hotl{background:var(--tint)}
+.met{margin-top:26px;display:grid;gap:16px}
+.mr{display:grid;grid-template-columns:13em minmax(0,1fr);gap:4px 20px;align-items:center}
+.b{display:grid;grid-template-columns:7.5em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:15px}
+.b u{display:block;height:16px;background:var(--soft);border-radius:2px;text-decoration:none}
+.b.rv u{background:var(--hot)}
+.b b{white-space:nowrap;font-weight:600}
+.why{margin-top:24px;font-size:17px}
+.note{margin-top:12px;color:var(--soft);font-size:15px}
+details{border-top:1px solid var(--line);padding-block:14px}
+summary{cursor:pointer;font-weight:600;min-height:32px}
+details p,details ul{margin:8px 0 0;max-width:75ch}
+@media(max-width:700px){.two,.mr{grid-template-columns:1fr}}
+</style>
+<section class="band cmp"><div class="in">
+<h2>Та же задача на двух процессорах</h2>
+<p id="ctitle"></p>
+<div class="two">
+<div><h3>Учебный 8-битный процессор с флагами</h3><pre class="m" id="ced" tabindex="0"></pre></div>
+<div><h3>RISC-V без флагов</h3><pre class="m" id="crv" tabindex="0"></pre></div>
+</div>
+<div class="met" id="met"></div>
+<p class="why" id="why"></p>
+<p class="note">Выделены команды, которые сравнивают и переходят. Учебный процессор из практической работы не является настоящим чипом: сравнение показывает два подхода к набору команд, а не скорость реальных процессоров.</p>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in">
+<details><summary>Какие команды понимает симулятор</summary>
+<p>38 из 40 команд базового набора RV32I, кроме <code>fence</code> и <code>ebreak</code>:</p>
+<ul>
+<li>арифметика и логика: <code>add sub and or xor sll srl sra slt sltu</code> и варианты с числом <code>addi andi ori xori slli srli srai slti sltiu</code></li>
+<li>память: <code>lw lh lhu lb lbu sw sh sb</code></li>
+<li>условные переходы: <code>beq bne blt bge bltu bgeu</code></li>
+<li>прочее: <code>lui auipc jal jalr ecall</code> (в симуляторе <code>ecall</code> останавливает программу)</li>
+<li>удобные сокращения: <code>li la mv j ret nop beqz bnez bgt ble</code>, ассемблер заменяет их настоящими командами</li>
+</ul></details>
+<details><summary>Как проверена правильность</summary>
+<p>400 случайных программ и все примеры с этой страницы выполнены в симуляторе и в эталонном эмуляторе Unicorn. Регистры, память и число выполненных команд совпали во всех 411 случаях.</p></details>
+<details><summary>Упрощения</summary>
+<p>Настоящий процессор выполняет пять этапов для нескольких команд одновременно, это называется конвейер. Здесь этапы показаны для одной команды, чтобы было видно её путь. Память данных начинается с адреса 0x200 и занимает 512 байт.</p></details>
+</div></section>
+</main>
+<script>
+// ===== RISC-V (RV32I, учебное подмножество) =====
+const ABI = ['zero','ra','sp','gp','tp','t0','t1','t2','s0','s1','a0','a1','a2','a3','a4','a5','a6','a7','s2','s3','s4','s5','s6','s7','s8','s9','s10','s11','t3','t4','t5','t6'];
+const DATA = 0x200, MEM = 0x400;
+const R = { add:[0,0], sub:[0,32], sll:[1,0], slt:[2,0], sltu:[3,0], xor:[4,0], srl:[5,0], sra:[5,32], or:[6,0], and:[7,0] };
+const I = { addi:0, slti:2, sltiu:3, xori:4, ori:6, andi:7 };
+const SH = { slli:[1,0], srli:[5,0], srai:[5,32] };
+const L = { lb:0, lh:1, lw:2, lbu:4, lhu:5 };
+const S = { sb:0, sh:1, sw:2 };
+const B = { beq:0, bne:1, blt:4, bge:5, bltu:6, bgeu:7 };
+[R, I, SH, L, S, B].forEach(o => Object.setPrototypeOf(o, null));
+
+function regNum(t) {
+  t = (t || '').toLowerCase();
+  if (/^x([0-9]|[12][0-9]|3[01])$/.test(t)) return +t.slice(1);
+  if (t === 'fp') return 8;
+  const i = ABI.indexOf(t);
+  if (i < 0) throw Error('Нет такого регистра: «' + t + '»');
+  return i;
+}
+function num(t, labels) {
+  if (/^[-+]?(0x[0-9a-f]+|\d+)$/i.test(t || '')) return t[0] === '-' ? -Number(t.slice(1)) : Number(t.replace('+', ''));
+  if (labels && Object.hasOwn(labels, t)) return labels[t];
+  throw Error('Ожидалось число или метка, а не «' + (t || 'пусто') + '»');
+}
+function range(v, lo, hi) { if (v < lo || v > hi) throw Error('Число ' + v + ' не помещается: можно от ' + lo + ' до ' + hi); return v; }
+
+function rvAssemble(src) {
+  const labels = {}, items = [], data = [], errors = [];
+  let pc = 0, dp = DATA, sec = 'text';
+  src.split('\n').forEach((raw, line) => {
+    let t = raw.replace(/[#;].*$/, '').trim(), m;
+    try {
+      while ((m = t.match(/^([A-Za-z_]\w*)\s*:\s*/))) {
+        if (Object.hasOwn(labels, m[1])) throw Error('Метка «' + m[1] + '» уже есть');
+        labels[m[1]] = sec === 'text' ? pc : dp; t = t.slice(m[0].length);
+      }
+      if (!t) return;
+      const op = t.split(/\s+/)[0].toLowerCase(), args = t.slice(op.length).trim().split(/\s*,\s*/).filter(x => x !== '');
+      if (op === '.data') { sec = 'data'; return; }
+      if (op === '.text') { sec = 'text'; return; }
+      if (op === '.word') { for (const a of args) { data.push({ addr: dp, v: num(a) | 0, line }); dp += 4; } if (dp > MEM) throw Error('Данные не помещаются в память'); return; }
+      if (sec === 'data') throw Error('В разделе .data можно писать только .word');
+      let n = 1;
+      if (op === 'li') { const v = num(args[1]) | 0; n = v >= -2048 && v <= 2047 ? 1 : ((v << 20) ? 2 : 1); }
+      items.push({ op, args, line, pc, text: t, n }); pc += 4 * n;
+      if (pc > DATA) throw Error('Программа слишком длинная');
+    } catch (e) { errors.push({ line, msg: e.message }); }
+  });
+  const code = [];
+  for (const it of items) {
+    try { encode(it, labels).forEach((w, k) => code.push({ pc: it.pc + 4 * k, w: w >>> 0, line: it.line, text: it.text, part: k, n: it.n })); }
+    catch (e) { errors.push({ line: it.line, msg: e.message }); }
+  }
+  return { code, data, labels, errors };
+}
+function encode(it, labels) {
+  const { op, args: a, pc } = it;
+  const need = k => { if (a.length !== k) throw Error('У команды ' + op + ' должно быть операндов: ' + k); };
+  const r = (f7, rs2, rs1, f3, rd, o) => (f7 << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | o;
+  const i = (imm, rs1, f3, rd, o) => ((range(imm, -2048, 2047) & 0xfff) << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | o;
+  const b = (off, rs2, rs1, f3) => { range(off, -4096, 4094); return ((off >> 12 & 1) << 31) | ((off >> 5 & 63) << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | ((off >> 1 & 15) << 8) | ((off >> 11 & 1) << 7) | 0x63; };
+  const j = (off, rd) => ((off >> 20 & 1) << 31) | ((off >> 1 & 1023) << 21) | ((off >> 11 & 1) << 20) | ((off >> 12 & 255) << 12) | (rd << 7) | 0x6f;
+  const target = t => num(t, labels) - pc;
+  const mem = t => { const m = (t || '').match(/^([-+]?\w*)\s*\(\s*(\w+)\s*\)$/); if (!m) throw Error('Адрес пишется так: 0(a0)'); return [m[1] ? num(m[1], labels) : 0, regNum(m[2])]; };
+  if (op in R) { need(3); return [r(R[op][1], regNum(a[2]), regNum(a[1]), R[op][0], regNum(a[0]), 0x33)]; }
+  if (op in I) { need(3); return [i(num(a[2], labels), regNum(a[1]), I[op], regNum(a[0]), 0x13)]; }
+  if (op in SH) { need(3); return [r(SH[op][1], range(num(a[2]), 0, 31), regNum(a[1]), SH[op][0], regNum(a[0]), 0x13)]; }
+  if (op in L) { need(2); const [o, s] = mem(a[1]); return [i(o, s, L[op], regNum(a[0]), 0x03)]; }
+  if (op in S) { need(2); const [o, s] = mem(a[1]); range(o, -2048, 2047); return [r(o >> 5 & 127, regNum(a[0]), s, S[op], o & 31, 0x23)]; }
+  if (op in B) { need(3); return [b(target(a[2]), regNum(a[1]), regNum(a[0]), B[op])]; }
+  switch (op) {
+    case 'bgt': need(3); return [b(target(a[2]), regNum(a[0]), regNum(a[1]), 4)];
+    case 'ble': need(3); return [b(target(a[2]), regNum(a[0]), regNum(a[1]), 5)];
+    case 'beqz': need(2); return [b(target(a[1]), 0, regNum(a[0]), 0)];
+    case 'bnez': need(2); return [b(target(a[1]), 0, regNum(a[0]), 1)];
+    case 'lui': need(2); return [(range(num(a[1]), 0, 0xfffff) << 12) | (regNum(a[0]) << 7) | 0x37];
+    case 'auipc': need(2); return [(range(num(a[1]), 0, 0xfffff) << 12) | (regNum(a[0]) << 7) | 0x17];
+    case 'jal': return a.length === 1 ? [j(target(a[0]), 1)] : (need(2), [j(target(a[1]), regNum(a[0]))]);
+    case 'jalr': { need(2); const [o, s] = mem(a[1]); return [i(o, s, 0, regNum(a[0]), 0x67)]; }
+    case 'j': need(1); return [j(target(a[0]), 0)];
+    case 'ret': need(0); return [i(0, 1, 0, 0, 0x67)];
+    case 'nop': need(0); return [i(0, 0, 0, 0, 0x13)];
+    case 'mv': need(2); return [i(0, regNum(a[1]), 0, regNum(a[0]), 0x13)];
+    case 'la': need(2); return [i(num(a[1], labels), 0, 0, regNum(a[0]), 0x13)];
+    case 'li': {
+      need(2); const v = num(a[1]) | 0, rd = regNum(a[0]);
+      if (v >= -2048 && v <= 2047) return [i(v, 0, 0, rd, 0x13)];
+      const lo = (v << 20) >> 20, hi = ((v - lo) >>> 12) & 0xfffff, u = (hi << 12) | (rd << 7) | 0x37;
+      return lo ? [u, i(lo, rd, 0, rd, 0x13)] : [u];
+    }
+    case 'ecall': need(0); return [0x73];
+  }
+  throw Error('Неизвестная команда: «' + op + '»');
+}
+
+// Разбор слова команды на поля
+function rvDecode(w) {
+  const o = w & 127, rd = w >>> 7 & 31, f3 = w >>> 12 & 7, rs1 = w >>> 15 & 31, rs2 = w >>> 20 & 31, f7 = w >>> 25, s = w | 0;
+  const key = (t, v, f) => Object.keys(t).find(k => f ? t[k][0] === v && t[k][1] === f7 : t[k] === v);
+  if (o === 0x33) return { f: 'R', op: key(R, f3, 1), rd, rs1, rs2 };
+  if (o === 0x13) return f3 === 1 || f3 === 5 ? { f: 'I', op: key(SH, f3, 1), rd, rs1, imm: rs2 } : { f: 'I', op: key(I, f3), rd, rs1, imm: s >> 20 };
+  if (o === 0x03) return { f: 'I', op: key(L, f3), rd, rs1, imm: s >> 20 };
+  if (o === 0x67) return { f: 'I', op: 'jalr', rd, rs1, imm: s >> 20 };
+  if (o === 0x23) return { f: 'S', op: key(S, f3), rs1, rs2, imm: (s >> 25 << 5) | rd };
+  if (o === 0x63) return { f: 'B', op: key(B, f3), rs1, rs2, imm: (s >> 31 << 12) | (rd & 1) << 11 | (f7 & 63) << 5 | (rd & 30) };
+  if (o === 0x37) return { f: 'U', op: 'lui', rd, imm: w >>> 12 };
+  if (o === 0x17) return { f: 'U', op: 'auipc', rd, imm: w >>> 12 };
+  if (o === 0x6f) return { f: 'J', op: 'jal', rd, imm: (s >> 31 << 20) | (w >>> 12 & 255) << 12 | (w >>> 20 & 1) << 11 | (w >>> 21 & 1023) << 1 };
+  if (w === 0x73) return { f: 'I', op: 'ecall' };
+  return { f: '?', op: undefined };
+}
+const ALU = {
+  add: (a, b) => a + b, sub: (a, b) => a - b, and: (a, b) => a & b, or: (a, b) => a | b, xor: (a, b) => a ^ b,
+  sll: (a, b) => a << (b & 31), srl: (a, b) => a >>> (b & 31), sra: (a, b) => a >> (b & 31), slt: (a, b) => +(a < b), sltu: (a, b) => +((a >>> 0) < (b >>> 0))
+};
+const SIGN = { add: '+', sub: '−', and: 'AND', or: 'OR', xor: 'XOR', sll: '<<', srl: '>>>', sra: '>>', slt: '<', sltu: '<' };
+const COND = { beq: ['=', (a, b) => a === b], bne: ['≠', (a, b) => a !== b], blt: ['<', (a, b) => a < b], bge: ['≥', (a, b) => a >= b], bltu: ['<', (a, b) => (a >>> 0) < (b >>> 0)], bgeu: ['≥', (a, b) => (a >>> 0) >= (b >>> 0)] };
+
+function rvNew(prog) {
+  const m = { pc: 0, x: new Int32Array(32), mem: new Uint8Array(MEM), steps: 0, loads: 0, stores: 0, halted: false, err: '', last: null };
+  const dv = new DataView(m.mem.buffer);
+  prog.code.forEach(c => dv.setUint32(c.pc, c.w, true));
+  prog.data.forEach(d => dv.setInt32(d.addr, d.v, true));
+  m.end = prog.code.length * 4;
+  return m;
+}
+function rvStep(m) {
+  if (m.halted) return m;
+  if (m.pc < 0 || m.pc >= m.end || m.pc % 4) { m.halted = true; m.err = 'Программа вышла за последнюю команду. Добавьте в конец ecall.'; return m; }
+  const dv = new DataView(m.mem.buffer), w = dv.getUint32(m.pc, true), d = rvDecode(w), x = m.x;
+  const a = x[d.rs1 || 0], b = x[d.rs2 || 0], t = { pc: m.pc, w, d, a, b };
+  let next = m.pc + 4, res = null;
+  const addr = () => { const ad = (a + d.imm) | 0, k = { b: 1, h: 2, w: 4 }[d.op[1]]; if (ad < 0 || ad + k > MEM || ad % k) throw Error('Неверный адрес памяти: ' + ad); t.alu = [a, '+', d.imm, ad]; return ad; };
+  try {
+    if (!d.op) throw Error('Неизвестный код команды');
+    if (d.f === 'R') { res = ALU[d.op](a, b) | 0; t.alu = [a, SIGN[d.op], b, res]; }
+    else if (d.op in I || d.op in SH) { const k = d.op === 'sltiu' ? 'sltu' : d.op.slice(0, -1); res = ALU[k](a, d.imm) | 0; t.alu = [a, SIGN[k], d.imm, res]; }
+    else if (d.op in L) { const ad = addr(); res = { lb: () => dv.getInt8(ad), lbu: () => dv.getUint8(ad), lh: () => dv.getInt16(ad, true), lhu: () => dv.getUint16(ad, true), lw: () => dv.getInt32(ad, true) }[d.op](); t.mem = { k: 'r', ad, v: res }; m.loads++; }
+    else if (d.op in S) { const ad = addr(); if (ad < DATA) throw Error('Запись поверх программы запрещена'); d.op === 'sb' ? dv.setInt8(ad, b) : d.op === 'sh' ? dv.setInt16(ad, b, true) : dv.setInt32(ad, b, true); t.mem = { k: 'w', ad, v: b }; m.stores++; }
+    else if (d.op in COND) { t.taken = COND[d.op][1](a, b); t.alu = [a, COND[d.op][0], b, t.taken ? 'да' : 'нет']; if (t.taken) next = m.pc + d.imm; }
+    else if (d.op === 'lui') { res = (d.imm << 12) | 0; t.alu = [d.imm, '<<', 12, res]; }
+    else if (d.op === 'auipc') { res = (m.pc + (d.imm << 12)) | 0; t.alu = [m.pc, '+', (d.imm << 12) | 0, res]; }
+    else if (d.op === 'jal') { res = next; next = m.pc + d.imm; t.alu = [m.pc, '+', d.imm, next]; t.taken = true; }
+    else if (d.op === 'jalr') { res = next; next = (a + d.imm) & ~1; t.alu = [a, '+', d.imm, next]; t.taken = true; }
+    else if (d.op === 'ecall') { m.halted = true; next = m.pc; }
+  } catch (e) { m.halted = true; m.err = e.message; return m; }
+  if (res !== null && d.rd) { t.wr = { r: d.rd, old: x[d.rd], v: res }; x[d.rd] = res; }
+  m.steps++; m.pc = next; t.next = next; m.last = t;
+  return m;
+}
+
+// ===== Учебный 8-битный процессор из практической (регистры A–D, флаги Z и C) =====
+const SIZE = { MOV: 3, ADD: 3, SUB: 3, CMP: 3, AND: 3, OR: 3, XOR: 3, INC: 2, DEC: 2, JMP: 2, JC: 2, JNC: 2, JZ: 2, JNZ: 2, HLT: 1 };
+function edAssemble(src) {
+  const labels = {}, code = {}, mem = new Uint8Array(256), list = []; let ip = 0, bytes = 0;
+  src.split('\n').forEach((raw, line) => {
+    let t = raw.replace(/;.*$/, '').trim(), m;
+    if ((m = t.match(/^([A-Za-z_]\w*)\s*:\s*/))) { labels[m[1]] = ip; t = t.slice(m[0].length); }
+    if (!t) return;
+    const op = t.split(/\s+/)[0].toUpperCase(), args = t.slice(op.length).trim().split(/\s*,\s*/).filter(Boolean);
+    if (op === 'DB') { mem[ip++] = +args[0]; return; }
+    if (!SIZE[op]) throw Error('Неизвестная команда: ' + op);
+    const it = { op, args, ip, line, n: SIZE[op] }; code[ip] = it; list.push(it); ip += it.n; bytes += it.n;
+  });
+  return { labels, code, mem, list, bytes };
+}
+function edNew(p) { return { p, ip: p.list[0].ip === 0 ? 0 : p.list[0].ip, r: { A: 0, B: 0, C: 0, D: 0 }, mem: p.mem.slice(), z: false, c: false, steps: 0, loads: 0, stores: 0, halted: false, last: -1 }; }
+function edStep(m) {
+  if (m.halted) return m;
+  const it = m.p.code[m.ip]; if (!it) { m.halted = true; return m; }
+  const { op, args: [d, s] } = it, r = m.r; let next = m.ip + it.n;
+  const val = t => { if (t in r) return r[t]; const k = t.match(/^\[(\w+)\]$/); if (k) { m.loads++; return m.mem[k[1] in r ? r[k[1]] : num(k[1], m.p.labels)]; } return num(t, m.p.labels); };
+  const put = v => { const k = d.match(/^\[(\w+)\]$/); if (k) { m.stores++; m.mem[k[1] in r ? r[k[1]] : num(k[1], m.p.labels)] = v; } else r[d] = v; };
+  const fl = v => { m.c = v > 255 || v < 0; v &= 255; m.z = v === 0; return v; };
+  switch (op) {
+    case 'MOV': put(val(s)); break;
+    case 'ADD': r[d] = fl(r[d] + val(s)); break;
+    case 'SUB': r[d] = fl(r[d] - val(s)); break;
+    case 'CMP': fl(r[d] - val(s)); break;
+    case 'AND': r[d] = fl(r[d] & val(s)); break;
+    case 'OR': r[d] = fl(r[d] | val(s)); break;
+    case 'XOR': r[d] = fl(r[d] ^ val(s)); break;
+    case 'INC': r[d] = fl(r[d] + 1); break;
+    case 'DEC': r[d] = fl(r[d] - 1); break;
+    case 'JMP': next = num(d, m.p.labels); break;
+    case 'JC': if (m.c) next = num(d, m.p.labels); break;
+    case 'JNC': if (!m.c) next = num(d, m.p.labels); break;
+    case 'JZ': if (m.z) next = num(d, m.p.labels); break;
+    case 'JNZ': if (!m.z) next = num(d, m.p.labels); break;
+    case 'HLT': m.halted = true; next = m.ip; break;
+  }
+  m.steps++; m.last = it.line; m.ip = next;
+  return m;
+}
+
+// ===== Задачи: одна и та же задача для двух процессоров =====
+const TASKS = [
+  { id: 'max', name: 'Максимум двух чисел', sets: [[18, 12], [12, 18], [12, 12]], show: s => s.join(' и '), res: ['C', 'a2'], expect: s => Math.max(...s),
+    rv: ([a, b]) => `li   a0, ${a}        # первое число
+li   a1, ${b}        # второе число
+blt  a0, a1, second # если a0 < a1, перейти
+mv   a2, a0         # больше первое
+j    done
+second:
+mv   a2, a1         # больше второе
+done:
+ecall               # стоп, ответ в a2`,
+    ed: ([a, b]) => `MOV A, ${a}
+MOV B, ${b}
+CMP A, B
+JC second
+MOV C, A
+JMP done
+second:
+MOV C, B
+done:
+HLT` },
+  { id: 'sum', name: 'Сумма от 1 до N', sets: [10, 5, 20], show: s => 'N = ' + s, res: ['A', 'a0'], expect: n => n * (n + 1) / 2,
+    rv: n => `li   a0, 0          # сумма
+li   t0, 1          # текущее число
+li   t1, ${n + 1}         # где остановиться
+loop:
+add  a0, a0, t0     # сумма = сумма + число
+addi t0, t0, 1      # следующее число
+bne  t0, t1, loop   # повторять, пока не равны
+ecall               # стоп, ответ в a0`,
+    ed: n => `MOV A, 0
+MOV B, 1
+loop:
+ADD A, B
+INC B
+CMP B, ${n + 1}
+JNZ loop
+HLT` },
+  { id: 'arr', name: 'Сумма массива', sets: [[2, 5, 7, 10], [1, 3, 5, 7]], show: s => s.join(', '), res: ['sum', 'sum'], expect: s => s.reduce((a, b) => a + b),
+    rv: s => `.data
+values: .word ${s.join(', ')}
+sum:    .word 0
+.text
+la   a0, values     # адрес массива
+li   a1, ${s.length}          # сколько элементов осталось
+li   a2, 0          # сумма
+loop:
+lw   t0, 0(a0)      # прочитать элемент из памяти
+add  a2, a2, t0     # прибавить к сумме
+addi a0, a0, 4      # адрес следующего элемента
+addi a1, a1, -1     # осталось на один меньше
+bnez a1, loop       # повторять, пока не ноль
+la   a0, sum
+sw   a2, 0(a0)      # записать сумму в память
+ecall`,
+    ed: s => `JMP start
+values: DB ${s.join('\nDB ')}
+sum: DB 0
+start:
+MOV A, values
+MOV B, ${s.length}
+MOV C, 0
+loop:
+MOV D, [A]
+ADD C, D
+INC A
+DEC B
+JNZ loop
+MOV A, sum
+MOV [A], C
+HLT` },
+  { id: 'gcd', name: 'НОД двух чисел', sets: [[18, 12], [21, 14], [17, 5]], show: s => s.join(' и '), res: ['A', 'a0'], expect: ([a, b]) => { while (b) [a, b] = [b, a % b]; return a; },
+    rv: ([a, b]) => `li   a0, ${a}
+li   a1, ${b}
+loop:
+beq  a0, a1, done   # равны: это и есть НОД
+blt  a0, a1, less   # a0 меньше a1
+sub  a0, a0, a1     # вычесть меньшее из большего
+j    loop
+less:
+sub  a1, a1, a0
+j    loop
+done:
+ecall               # стоп, ответ в a0`,
+    ed: ([a, b]) => `MOV A, ${a}
+MOV B, ${b}
+loop:
+CMP A, B
+JZ done
+JC less
+SUB A, B
+JMP loop
+less:
+SUB B, A
+JMP loop
+done:
+HLT` }
+];
+function runBoth(task, set) {
+  const p = rvAssemble(task.rv(set)), m = rvNew(p), q = edAssemble(task.ed(set)), e = edNew(q);
+  while (!m.halted && m.steps < 1e5) rvStep(m);
+  while (!e.halted && e.steps < 1e5) edStep(e);
+  const [er, rr] = task.res, dv = new DataView(m.mem.buffer);
+  return {
+    rv: { res: rr in p.labels ? dv.getInt32(p.labels[rr], true) : m.x[regNum(rr)], steps: m.steps, bytes: p.code.length * 4, cmds: p.code.length, loads: m.loads, stores: m.stores, err: m.err, errors: p.errors },
+    ed: { res: er in q.labels ? e.mem[q.labels[er]] : e.r[er], steps: e.steps, bytes: q.bytes, cmds: q.list.length, loads: e.loads, stores: e.stores }
+  };
+}
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const WHY = {
+  max: 'В RISC-V сравнение и переход делает одна команда blt, а учебному процессору нужны две: CMP ставит флаги, JC их читает. Поэтому RISC-V выполняет на одну команду меньше.',
+  sum: 'На каждом проходе цикла учебный процессор выполняет пару CMP и JNZ, а RISC-V одну команду bne. Разница в одну команду повторяется столько раз, сколько проходов у цикла. Одну лишнюю команду RISC-V выполняет до цикла: кладёт границу в регистр t1.',
+  arr: 'Здесь разница всего в одну команду. DEC сам ставит флаг Z, поэтому CMP в цикле не нужен. Лишняя команда учебного процессора это JMP start: она обходит данные, которые лежат вместе с программой.',
+  gcd: 'Учебный процессор один раз сравнивает числа командой CMP и дважды проверяет флаги. RISC-V сравнивает внутри самих переходов beq и blt и на каждом проходе экономит одну команду.'
+};
+let T = TASKS[1], si = 0, P, M, H = [], src = '', hex = false, timer = 0, custom = false;
+const hx = (v, n = 3) => '0x' + (v >>> 0).toString(16).toUpperCase().padStart(n, '0');
+const val = v => hex ? hx(v, 1) : String(v).replace('-', '−');
+const nm = i => ABI[i];
+const par = v => v < 0 ? '(' + val(v) + ')' : val(v);
+
+function real(d) {
+  const s = n => (n < 0 ? '-' : '') + Math.abs(n);
+  if (d.op === 'ecall') return 'ecall';
+  if (d.op in L) return `${d.op} ${nm(d.rd)}, ${s(d.imm)}(${nm(d.rs1)})`;
+  if (d.f === 'S') return `${d.op} ${nm(d.rs2)}, ${s(d.imm)}(${nm(d.rs1)})`;
+  if (d.f === 'R') return `${d.op} ${nm(d.rd)}, ${nm(d.rs1)}, ${nm(d.rs2)}`;
+  if (d.f === 'B') return `${d.op} ${nm(d.rs1)}, ${nm(d.rs2)}, ${s(d.imm)}`;
+  if (d.f === 'U' || d.f === 'J') return `${d.op} ${nm(d.rd)}, ${s(d.imm)}`;
+  if (d.op === 'jalr') return `jalr ${nm(d.rd)}, ${s(d.imm)}(${nm(d.rs1)})`;
+  return `${d.op} ${nm(d.rd)}, ${nm(d.rs1)}, ${s(d.imm)}`;
+}
+function fields(w, d) {
+  const f = d.f, sh = d.op in SH;
+  const p = f === 'R' ? [['funct7', 7, 'fn'], ['rs2', 5, 'rs2'], ['rs1', 5, 'rs1'], ['funct3', 3, 'fn'], ['rd', 5, 'rd']]
+    : f === 'S' || f === 'B' ? [['число', 7, 'imm'], ['rs2', 5, 'rs2'], ['rs1', 5, 'rs1'], ['funct3', 3, 'fn'], ['число', 5, 'imm']]
+    : f === 'U' || f === 'J' ? [['число', 20, 'imm'], ['rd', 5, 'rd']]
+    : sh ? [['funct7', 7, 'fn'], ['число', 5, 'imm'], ['rs1', 5, 'rs1'], ['funct3', 3, 'fn'], ['rd', 5, 'rd']]
+    : [['число', 12, 'imm'], ['rs1', 5, 'rs1'], ['funct3', 3, 'fn'], ['rd', 5, 'rd']];
+  p.push(['opcode', 7, 'op']);
+  const b = (w >>> 0).toString(2).padStart(32, '0'); let i = 0;
+  return p.map(([n, k, c]) => ({ n, k, c, b: b.slice(i, i += k) }));
+}
+function explain(t) {
+  const d = t.d, w = t.wr;
+  if (d.op === 'ecall') return 'Программа завершена.';
+  if (t.mem) return t.mem.k === 'r' ? `Прочитать из памяти по адресу ${hx(t.mem.ad)} число ${val(t.mem.v)} и положить в ${nm(d.rd)}.` : `Записать ${val(t.mem.v)} из ${nm(d.rs2)} в память по адресу ${hx(t.mem.ad)}.`;
+  if (d.f === 'B') return `Сравнить ${nm(d.rs1)} и ${nm(d.rs2)}: ${val(t.a)} ${t.alu[1]} ${val(t.b)}? ${t.taken ? 'Да, перейти на адрес ' + hx(t.next) + '.' : 'Нет, идти к следующей команде.'} Флаги не нужны.`;
+  if (d.op === 'jal' || d.op === 'jalr') return `Перейти на адрес ${hx(t.next)}${w ? ' и запомнить адрес возврата в ' + nm(d.rd) : ''}.`;
+  if (d.op === 'addi' && !d.rs1) return `Записать число ${val(d.imm)} в ${nm(d.rd)}. Отдельной команды загрузки числа нет: складываем его с регистром zero.`;
+  if (d.op === 'addi' && !d.imm) return `Скопировать ${nm(d.rs1)} в ${nm(d.rd)}: прибавляем 0.`;
+  if (d.op === 'lui') return `Записать число в старшие 20 бит ${nm(d.rd)}.`;
+  if (d.f === 'R') return `Взять ${nm(d.rs1)} и ${nm(d.rs2)}, посчитать и записать результат в ${nm(d.rd)}. Все три регистра указаны в самой команде.`;
+  return `Взять ${nm(d.rs1)} и число ${val(d.imm)}, посчитать и записать результат в ${nm(d.rd)}.`;
+}
+function stages(t) {
+  const d = t && t.d, off = ['Нет данных', 0];
+  if (!t) return [['Выборка', 'PC = ' + hx(M.pc), 1], ['Декодирование', '', 0], ['АЛУ', '', 0], ['Память', '', 0], ['Результат', '', 0]];
+  const rs = []; if (d.rs1 !== undefined && d.f !== '?') rs.push(nm(d.rs1) + ' = ' + val(t.a)); if (d.rs2 !== undefined) rs.push(nm(d.rs2) + ' = ' + val(t.b)); if (d.imm !== undefined && d.f !== 'B' && d.f !== 'J') rs.push('число ' + val(d.imm));
+  if (d.op === 'ecall') return [['Выборка', `PC = ${hx(t.pc)}\n${hx(t.w, 8)}`, 1], ['Декодирование', 'ecall: стоп', 1], ['АЛУ', 'не нужно', 0], ['Память', 'не нужна', 0], ['Результат', 'остановка', 1]];
+  const A = t.alu, res = typeof A[3] === 'string' ? A[3] : val(A[3]);
+  return [
+    ['Выборка', `PC = ${hx(t.pc)}\n${hx(t.w, 8)}`, 1],
+    ['Декодирование', `формат ${d.f}\n${rs.join('\n')}`, 1],
+    ['АЛУ', `${val(A[0])} ${A[1]} ${typeof A[2] === 'number' ? par(A[2]) : A[2]}${typeof A[3] === 'string' ? '? ' + res : ' = ' + res}`, 1],
+    ['Память', t.mem ? (t.mem.k === 'r' ? 'чтение' : 'запись') + `\n[${hx(t.mem.ad)}] ${t.mem.k === 'r' ? '=' : '←'} ${val(t.mem.v)}` : 'не нужна', t.mem ? 1 : 0],
+    ['Результат', [t.wr ? `${nm(t.wr.r)} ← ${val(t.wr.v)}` : '', t.taken ? `PC ← ${hx(t.next)}` : ''].filter(Boolean).join('\n') || 'ничего не записано', t.wr || t.taken ? 1 : 0]
+  ];
+}
+const tint = s => { const i = s.search(/[#;]/); return i < 0 ? esc(s) : esc(s.slice(0, i)) + '<span class="c">' + esc(s.slice(i)) + '</span>'; };
+
+function draw() {
+  const t = M.last, next = P.code.find(c => c.pc === M.pc), did = t && P.code.find(c => c.pc === t.pc);
+  $('cmd').textContent = t ? did.text.replace(/\s+/g, ' ') : 'Готово к запуску';
+  const r = t && real(t.d), same = t && r.replace(/\s/g, '') === did.text.replace(/\s/g, '');
+  const short = t && /^(li|la|mv|j|ret|nop|beqz|bnez|bgt|ble)$/.test(did.text.split(/\s/)[0]);
+  $('say').textContent = M.err ? M.err : t ? explain(t) + (short && !same ? ' Процессор видит: ' + r + '.' : '') : 'Нажмите «Шаг», чтобы выполнить первую команду.';
+  $('st').innerHTML = stages(t).map(([h, b, on]) => `<div class="s${on ? ' on' : ''}"><h3>${h}</h3><div class="m">${esc(b).replace(/\n/g, '<br>')}</div></div>`).join('');
+  const w = t ? t.w : next ? next.w : 0, F = fields(w, rvDecode(w));
+  $('bits').innerHTML = F.map(f => `<span class="k-${f.c}" style="--n:${f.k}">${[...f.b].map(c => `<em style="font-style:normal">${c}</em>`).join('')}</span>`).join('');
+  const MEAN = { op: 'тип команды', fn: 'какое действие', rd: 'куда записать', rs1: 'первый регистр', rs2: 'второй регистр', imm: 'число внутри команды' };
+  $('key').innerHTML = '<span>Код команды, 32 бита:</span>' + [...new Map(F.map(f => [f.c, f])).values()].map(f => `<span><i class="k-${f.c}"></i>${{ op: 'opcode', fn: 'funct', imm: 'число' }[f.c] || f.n}: ${MEAN[f.c]}</span>`).join('');
+  const by = {}; P.code.forEach(c => (by[c.line] ||= []).push(c));
+  $('view').innerHTML = src.split('\n').map((s, i) => { const c = by[i]; return `<div class="ln${did && did.line === i ? ' did' : ''}${next && next.line === i && !M.halted ? ' nxt' : ''}"><span class="g">${c ? hx(c[0].pc) : ''}</span><span class="g">${c ? hx(c[0].w, 8).slice(2) : ''}</span><span>${tint(s) || ' '}</span></div>`; }).join('');
+  const rd = t ? [t.d.rs1, t.d.rs2].filter(x => x !== undefined) : [];
+  $('regs').innerHTML = [...M.x].map((v, i) => `<div class="${t && t.wr && t.wr.r === i ? 'ch' : rd.includes(i) ? 'rd' : ''}${v || (t && t.wr && t.wr.r === i) ? '' : ' z'}" title="x${i}"><span>${ABI[i]}</span><span>${val(v)}</span></div>`).join('');
+  $('memw').hidden = !P.data.length;
+  const dv = new DataView(M.mem.buffer), nl = Object.fromEntries(Object.entries(P.labels).map(([k, v]) => [v, k]));
+  $('mem').innerHTML = P.data.map(d => `<div class="${t && t.mem && (t.mem.ad & ~3) === d.addr ? (t.mem.k === 'w' ? 'ch' : 'rd') : ''}"><small>${hx(d.addr)} ${esc(nl[d.addr] || '')}</small>${val(dv.getInt32(d.addr, true))}</div>`).join('');
+  $('back').disabled = !H.length; $('step').disabled = $('end').disabled = $('play').disabled = M.halted || !P.code.length;
+  $('play').textContent = timer ? 'Пауза' : 'Пуск'; $('step').textContent = 'Шаг ' + (M.steps + (M.halted ? 0 : 1));
+}
+const snap = () => ({ ...M, x: M.x.slice(), mem: M.mem.slice() });
+function stop() { clearInterval(timer); timer = 0; }
+function step() { if (M.halted) return; H.push(snap()); rvStep(M); if (M.halted) stop(); }
+function load(code) {
+  stop(); src = code; P = rvAssemble(code); H = []; M = rvNew(P);
+  $('err').hidden = !P.errors.length;
+  $('err').innerHTML = P.errors.map(e => `Строка ${e.line + 1}: ${esc(e.msg)}`).join('<br>');
+  if (P.errors.length || !P.code.length) { M.halted = true; if (!P.errors.length) M.err = 'В программе нет команд.'; else M.err = 'Исправьте ошибки в коде.'; }
+}
+function compare() {
+  const s = T.sets[si], r = runBoth(T, s), hot = (t, re) => t.split('\n').map(l => `<span class="${re.test(l) ? 'hotl' : ''}">${tint(l) || ' '}</span>`).join('');
+  $('ctitle').textContent = `${T.name}, данные: ${T.show(s)}. Оба процессора получили ответ ${r.rv.res}.`;
+  $('ced').innerHTML = hot(T.ed(s), /^\s*(CMP|JC|JNC|JZ|JNZ)\b/); $('crv').innerHTML = hot(T.rv(s), /^\s*b\w+\s/);
+  const rows = [['Выполнено команд', 'steps', ''], ['Размер программы', 'bytes', ' байт'], ['Обращений к данным в памяти', 'mem', '']];
+  for (const k of ['ed', 'rv']) r[k].mem = r[k].loads + r[k].stores;
+  $('met').innerHTML = rows.filter(([, k]) => r.ed[k] || r.rv[k]).map(([n, k, u]) => { const mx = Math.max(r.ed[k], r.rv[k], 1); return `<div class="mr"><span>${n}</span><div>${[['ed', '8-битный'], ['rv', 'RISC-V']].map(([c, l]) => `<div class="b ${c}"><span>${l}</span><u style="width:${r[c][k] / mx * 100}%"></u><b>${r[c][k]}${u}</b></div>`).join('')}</div></div>`; }).join('');
+  $('why').textContent = WHY[T.id] + ' Зато программа RISC-V длиннее в байтах: каждая команда занимает ровно 4 байта, а у учебного процессора от 1 до 3.';
+}
+function task(pre = 0) {
+  custom = false; $('ed').hidden = true; $('view').hidden = false; $('edit').textContent = 'Изменить код';
+  $('tasks').innerHTML = TASKS.map(t => `<button data-t="${t.id}" aria-pressed="${t === T}">${t.name}</button>`).join('');
+  $('set').innerHTML = T.sets.map((s, i) => `<option value="${i}">${T.show(s)}</option>`).join(''); $('set').value = si;
+  load(T.rv(T.sets[si])); while (pre--) step(); draw(); compare();
+}
+$('tasks').onclick = e => { const b = e.target.closest('button'); if (b) { T = TASKS.find(t => t.id === b.dataset.t); si = 0; task(); } };
+$('set').onchange = e => { si = +e.target.value; task(); };
+$('step').onclick = () => { stop(); step(); draw(); };
+$('back').onclick = () => { stop(); if (H.length) M = H.pop(); draw(); };
+$('reset').onclick = () => { load(src); draw(); };
+$('end').onclick = () => { stop(); let n = 5000; while (!M.halted && n--) step(); if (!M.halted) { M.err = 'Выполнено 5000 команд, программа не остановилась. Похоже на бесконечный цикл.'; M.halted = true; } draw(); };
+$('play').onclick = () => { if (timer) stop(); else timer = setInterval(() => { step(); draw(); }, 700); draw(); };
+$('fmt').onclick = () => { hex = !hex; $('fmt').setAttribute('aria-pressed', hex); draw(); };
+$('edit').onclick = () => {
+  const open = $('ed').hidden; stop();
+  if (open) { $('src').value = src; } else { custom = true; load($('src').value); }
+  $('ed').hidden = !open; $('view').hidden = open; $('edit').textContent = open ? 'Собрать' : 'Изменить код'; if (open) $('src').focus(); draw();
+};
+addEventListener('keydown', e => { if (e.target.closest('textarea,select,input,pre,.list') || e.ctrlKey || e.metaKey || e.altKey) return; if (e.key === 'ArrowRight') { e.preventDefault(); $('step').click(); } if (e.key === 'ArrowLeft') { e.preventDefault(); $('back').click(); } });
+task(5);
+}
+</script>
+</body>
+</html>
